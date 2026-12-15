@@ -6,8 +6,8 @@
         font-family: Inter, sans-serif;
         margin: 0;
         font-size: 14px;
-        background: #196719;
-        background-image: linear-gradient(120deg, #d4fc79 0%, #32cd32 100%);
+       background: #f0f0f0;
+        /*  background-image: linear-gradient(120deg, #d4fc79 0%, #32cd32 100%); */
       }
 
       .wrapper {
@@ -86,14 +86,15 @@
       /* Table Preview Styles */
       .table-preview {
         margin-top: 12px;
-        height: 145px;
-        overflow-y: auto;
+        height: 202px;
+        max-height: 250px;
+        overflow: auto;
         background: white;
         border-radius: 8px;
         align-content: center;
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
         display: block;
-        border: 2px solid #32cd32;
+        
       }
       tr.initial-message td,
       tr.loading td {
@@ -130,7 +131,7 @@
         position: sticky;
         top: 0;
         z-index: 1;
-        border-bottom: 2px solid #32cd32;
+        border-bottom: 2px solid #eee;
       }
 
       .preview-table th.clickable-header {
@@ -277,7 +278,7 @@
       .footer {
         display: flex;
         justify-content: space-between;
-        position: absolute;
+        position: fixed;
         align-items: baseline;
         bottom: 0;
         background: #2c2c2c;
@@ -597,8 +598,9 @@
           <li>
             Sync your data:
             <ul style="margin-top: 8px">
-              <li>Select the layers you want to update</li>
-              <li>Click the "Sync" button</li>
+              <li>Arrange layers in the Layers panel from top to bottom in the order you want values applied</li>
+              <li>Select the layers you want to update, then click the "Sync" button</li>
+              <li>Layers with the same column name receive successive values in panel order</li>
               <li>Or click a column header to rename selected layers to that column</li>
               <li>Text layers: Both name and content update</li>
               <li>Other layers: Names update only</li>
@@ -607,9 +609,13 @@
           </li>
         </ol>
         <div style="margin-top: 16px; font-size: 13px; color: #666">
-          💡 Tip: The preview table shows the first few rows of your data to
-          help you verify the content before syncing.
+          Tip: The preview table shows the full sheet. Scroll to review all rows
+          before syncing.
         </div>
+        <p style="margin-top: 12px; font-size: 13px; color: #666">
+          Have a problem or feedback? Email
+          <a href="mailto:ujaydip9@gmail.com">ujaydip9@gmail.com</a>.
+        </p>
       </div>
     </div>
 
@@ -828,7 +834,7 @@
         tableHTML += "</tr></thead><tbody>";
 
         // Add data rows
-        for (let i = 1; i < Math.min(data.length, 4); i++) {
+        for (let i = 1; i < data.length; i++) {
           tableHTML += "<tr>";
           data[i].forEach((cell) => {
             tableHTML += `<td>${cell || ""}</td>`;

@@ -97,19 +97,16 @@ const getLayerPanelOrder = (): Map<SceneNode, number> => {
   const layerOrder = new Map<SceneNode, number>();
   let order = 0;
 
-  const visit = (nodes: readonly SceneNode[], followsAutoLayout: boolean) => {
-    const orderedNodes = followsAutoLayout ? nodes : nodes.slice().reverse();
-    for (const node of orderedNodes) {
+  const visit = (nodes: readonly SceneNode[]) => {
+    for (const node of nodes) {
       layerOrder.set(node, order++);
       if ("children" in node) {
-        const usesAutoLayout =
-          "layoutMode" in node && node.layoutMode !== "NONE";
-        visit(node.children, usesAutoLayout);
+        visit(node.children);
       }
     }
   };
 
-  visit(figma.currentPage.children, false);
+  visit(figma.currentPage.children);
   return layerOrder;
 };
 
