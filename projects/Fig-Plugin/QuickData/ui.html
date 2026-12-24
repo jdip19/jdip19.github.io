@@ -6,7 +6,7 @@
         font-family: Inter, sans-serif;
         margin: 0;
         font-size: 14px;
-       background: #f0f0f0;
+        background: #f0f0f0;
         /*  background-image: linear-gradient(120deg, #d4fc79 0%, #32cd32 100%); */
       }
 
@@ -47,11 +47,11 @@
       }
 
       button:disabled {
-        background-color: #ffffff;
-        box-shadow: 0 4px 0 #2c2c2c;
-        color: #0000007a;
+        background-color: #b8b8b8;
+        box-shadow: 0 4px 0 #a8a8a8;
+        color: #1f2937;
         cursor: not-allowed;
-        opacity: 0.7;
+        opacity: 1;
       }
 
       #fetchData {
@@ -94,7 +94,6 @@
         align-content: center;
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
         display: block;
-        
       }
       tr.initial-message td,
       tr.loading td {
@@ -598,10 +597,22 @@
           <li>
             Sync your data:
             <ul style="margin-top: 8px">
-              <li>Arrange layers in the Layers panel from top to bottom in the order you want values applied</li>
-              <li>Select the layers you want to update, then click the "Sync" button</li>
-              <li>Layers with the same column name receive successive values in panel order</li>
-              <li>Or click a column header to rename selected layers to that column</li>
+              <li>
+                Arrange layers in the Layers panel from top to bottom in the
+                order you want values applied
+              </li>
+              <li>
+                Select the layers you want to update, then click the "Sync"
+                button
+              </li>
+              <li>
+                Layers with the same column name receive successive values in
+                panel order
+              </li>
+              <li>
+                Or click a column header to rename selected layers to that
+                column
+              </li>
               <li>Text layers: Both name and content update</li>
               <li>Other layers: Names update only</li>
               <li>Multiple layers can use the same column</li>
@@ -710,6 +721,7 @@
       let currentCallback = null;
       let debounceTimer;
       let currentSheetData = null;
+      let isSyncing = false;
 
       // Debounce function
       function debounce(func, wait) {
@@ -729,7 +741,13 @@
 
         if (msg.type === "selection-info") {
           selectedLayers = msg.names || [];
-          selectionTypes = msg.types || [];
+          validateUI();
+        } else if (msg.type === "sync-progress") {
+          const fetchButton = document.getElementById("fetchData");
+          fetchButton.disabled = true;
+          fetchButton.textContent = msg.message || "Syncing...";
+        } else if (msg.type === "sync-finished") {
+          isSyncing = false;
           validateUI();
         } else if (msg.type === "load-url") {
           document.getElementById("sheetUrl").value = msg.url;
@@ -808,9 +826,6 @@
         const buttonContainer = document.getElementById("buttonContainer");
         const messageRow = document.getElementById("messageRow");
 
-        console.log("Display data - headers:", data[0]);
-        console.log("Display data - first row:", data[1]);
-
         if (!data || data.length < 2) {
           if (messageRow) {
             messageRow.className = "message";
@@ -865,7 +880,9 @@
         );
 
         headerCells.forEach((th, index) => {
-          const headerText = headers[index] ? String(headers[index]).trim() : "";
+          const headerText = headers[index]
+            ? String(headers[index]).trim()
+            : "";
           if (!headerText) return;
 
           th.style.cursor = "pointer";
@@ -887,7 +904,6 @@
       async function fetchSheetData(sheetId, gid) {
         return new Promise((resolve, reject) => {
           const script = document.createElement("script");
-          const callbackName = "google.visualization.Query.setResponse";
 
           currentCallback = (response) => {
             document.body.removeChild(script);
@@ -929,7 +945,6 @@
           data[1] && data[1].some((cell) => String(cell ?? "").trim() !== "");
 
         if (firstRowEmpty && secondRowHasHeaders) {
-          console.log("Normalizing data: Removing empty first row");
           return data.slice(1);
         }
 
@@ -1074,6 +1089,12 @@
         });
 
       document.getElementById("fetchData").onclick = async () => {
+        if (isSyncing) return;
+
+        isSyncing = true;
+        validateUI();
+        document.getElementById("fetchData").textContent = "Preparing sync...";
+
         if (!currentSheetData) {
           const sheetUrl = document.getElementById("sheetUrl").value.trim();
           const { id: sheetId, gid } = extractSheetInfo(sheetUrl);
@@ -1082,6 +1103,8 @@
             document.getElementById("errorMessage").textContent =
               "Please enter a valid Google Sheet URL";
             document.getElementById("errorMessage").classList.add("visible");
+            isSyncing = false;
+            validateUI();
             return;
           }
 
@@ -1094,6 +1117,8 @@
               "Error loading sheet data: " + error.message;
             document.getElementById("errorMessage").classList.add("visible");
             document.getElementById("loading").classList.remove("visible");
+            isSyncing = false;
+            validateUI();
             return;
           }
         }
@@ -1112,9 +1137,13 @@
 
       function validateUI() {
         const fetchButton = document.getElementById("fetchData");
+        if (isSyncing) {
+          fetchButton.disabled = true;
+          return;
+        }
+
         const sheetUrl = document.getElementById("sheetUrl").value.trim();
         const hasValidUrl = sheetUrl && extractSheetInfo(sheetUrl).id;
-        const hasData = currentSheetData && currentSheetData.length > 1;
         const layerCount = selectedLayers ? selectedLayers.length : 0;
 
         fetchButton.disabled = !hasValidUrl || layerCount === 0;
@@ -1131,7 +1160,6 @@
       }
 
       let selectedLayers = [];
-      let selectionTypes = [];
 
       document.getElementById("infoBtn").addEventListener("click", () => {
         document.getElementById("infoModal").style.display = "flex";

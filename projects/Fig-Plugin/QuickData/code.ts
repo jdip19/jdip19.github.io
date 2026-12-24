@@ -42,9 +42,8 @@ const extractImageUrl = (value: string): string | null => {
   return null;
 };
 
-const isImageExtension = (url: string) => {
-  return /\.(jpe?g|png|webp|gif|svg)(?:[?#]|$)/i.test(url);
-};
+const getImageUrl = (value: string) =>
+  extractImageUrl(value) ?? (value.startsWith("http") ? value : null);
 
 const fetchAndCreateImage = async (url: string) => {
   if (imageCache.has(url)) return imageCache.get(url);
@@ -140,15 +139,19 @@ const syncSelectedLayersToHeader = (headerName: string) => {
 figma.ui.onmessage = async (msg: any) => {
   if (msg.type === "update-layers") {
     const { data } = msg;
-    console.log("Received data structure:", JSON.stringify(data, null, 2));
 
     // Save the URL
     if (msg.sheetUrl) {
-      await figma.clientStorage.setAsync("lastSheetUrl", msg.sheetUrl);
+      try {
+        await figma.clientStorage.setAsync("lastSheetUrl", msg.sheetUrl);
+      } catch (error) {
+        console.error("Error saving sheet URL:", error);
+      }
     }
 
     if (!data || data.length < 2) {
       figma.notify("No data found in the sheet");
+      figma.ui.postMessage({ type: "sync-finished" });
       return;
     }
 
@@ -163,6 +166,7 @@ figma.ui.onmessage = async (msg: any) => {
 
     if (selection.length === 0) {
       figma.notify("Please select at least one layer. 😊");
+      figma.ui.postMessage({ type: "sync-finished" });
       return;
     }
 
@@ -185,8 +189,6 @@ figma.ui.onmessage = async (msg: any) => {
 
       // Get headers and create column mapping
       const headers = cleanData[headerRowIndex];
-      console.log("Raw headers from sheet:", headers);
-      console.log("COLUMN VALUES:", cleanData.slice(headerRowIndex + 1));
       const columnMap: { [key: string]: number } = {};
       headers.forEach((header: string, index: number) => {
         if (header && header.trim()) {
@@ -197,18 +199,11 @@ figma.ui.onmessage = async (msg: any) => {
           }
         }
       });
-      console.log("Created column mapping:", columnMap);
-
       // Group selected layers by their matching column name
       const layerGroups: { [prefix: string]: SceneNode[] } = {};
-      console.log(
-        "Selected layers:",
-        selection.map((layer) => ({ name: layer.name, type: layer.type })),
-      );
 
       for (const layer of selection) {
         const layerName = layer.name;
-        console.log("Checking layer:", layerName);
 
         const cleanLayerName = getMatchKey(layerName);
         const matchingColumnKey = Object.keys(columnMap).find(
@@ -221,29 +216,15 @@ figma.ui.onmessage = async (msg: any) => {
           }
 
           layerGroups[matchingColumnKey].push(layer);
-          console.log("  ✓ Matched column:", matchingColumnKey);
-        } else {
-          console.log("  ✗ No matching prefix found");
         }
       }
-      console.log("Layer groups:", Object.keys(layerGroups));
 
-      // Process each group of layers
-      let updatedNameCount = 0;
-      let updatedContentCount = 0;
-      let textLayersCount = 0;
-      let otherLayersCount = 0;
-      let imageLayersCount = 0;
-
+      const updates: Array<{ layer: SceneNode; value: string }> = [];
       const orderedPrefixes = Object.keys(columnMap);
 
       for (const prefix of orderedPrefixes) {
-        const layers = layerGroups[prefix]
-          ? layerGroups[prefix]
-          : [];
+        const layers = layerGroups[prefix] || [];
         const columnIndex = columnMap[prefix];
-
-        // Get all values for this column (skip header row)
         const values = cleanData
           .slice(headerRowIndex + 1)
           .map((row: string[]) => row[columnIndex])
@@ -255,65 +236,124 @@ figma.ui.onmessage = async (msg: any) => {
               value !== "#N/A",
           );
 
-        console.log(`Values for prefix ${prefix}:`, values);
+        for (let i = 0; i < layers.length && i < values.length; i++) {
+          updates.push({ layer: layers[i], value: values[i] });
+        }
+      }
 
-        // Update each layer with corresponding value
-        for (let i = 0; i < layers.length; i++) {
-          const layer = layers[i];
-          if (i < values.length && values[i] !== undefined) {
-            const value = values[i];
+      // Load each distinct text font once, concurrently, before updating layers.
+      const textFonts = new Map<string, FontName>();
+      for (const { layer } of updates) {
+        if (layer.type === "TEXT") {
+          const fontName = (layer as TextNode).fontName as FontName;
+          textFonts.set(`${fontName.family}\u0000${fontName.style}`, fontName);
+        }
+      }
 
-            // Update the layer name for all matching layers
-            const newName = String(value);
-            layer.name = newName;
-            updatedNameCount++;
+      const imageUrls = new Set<string>();
+      for (const { layer, value } of updates) {
+        if (layer.type !== "TEXT" && "fills" in layer) {
+          const imageUrl = getImageUrl(value);
+          if (imageUrl) imageUrls.add(imageUrl);
+        }
+      }
 
-            // Track layer types and update content
-            if (layer.type === "TEXT") {
-              textLayersCount++;
-              // If it's a text layer, also update its content
-              try {
-                await figma.loadFontAsync(
-                  (layer as TextNode).fontName as FontName,
-                );
-                (layer as TextNode).characters = String(value);
-                updatedContentCount++;
-              } catch (error) {
-                console.error("Error loading font:", error);
-                figma.notify(
-                  `Error loading font for layer "${newName}". Only name was updated.`,
-                );
+      figma.ui.postMessage({
+        type: "sync-progress",
+        message:
+          textFonts.size || imageUrls.size
+            ? "Loading fonts and images..."
+            : "Syncing layers...",
+      });
+
+      const fontLoadErrors = new Map<string, unknown>();
+      const imageLoadErrors = new Map<string, unknown>();
+      await Promise.all([
+        Promise.all(
+          Array.from(textFonts.entries()).map(async ([fontKey, fontName]) => {
+            try {
+              await figma.loadFontAsync(fontName);
+            } catch (error) {
+              fontLoadErrors.set(fontKey, error);
+            }
+          }),
+        ),
+        Promise.all(
+          Array.from(imageUrls).map(async (imageUrl) => {
+            try {
+              await fetchAndCreateImage(imageUrl);
+            } catch (error) {
+              imageLoadErrors.set(imageUrl, error);
+            }
+          }),
+        ),
+      ]);
+
+      let updatedNameCount = 0;
+      let textLayersCount = 0;
+      let otherLayersCount = 0;
+      let imageLayersCount = 0;
+      const totalUpdates = updates.length;
+      const progressInterval = Math.max(1, Math.ceil(totalUpdates / 20));
+
+      for (let index = 0; index < updates.length; index++) {
+        const { layer, value } = updates[index];
+        const newName = String(value);
+        layer.name = newName;
+        updatedNameCount++;
+
+        if (layer.type === "TEXT") {
+          textLayersCount++;
+          const fontName = (layer as TextNode).fontName as FontName;
+          const fontKey = `${fontName.family}\u0000${fontName.style}`;
+          if (!fontLoadErrors.has(fontKey)) {
+            try {
+              (layer as TextNode).characters = value;
+            } catch (error) {
+              console.error("Error updating text layer:", error);
+              figma.notify(
+                `Error updating text for layer "${newName}". Only name was updated.`,
+              );
+            }
+          } else {
+            figma.notify(
+              `Error loading font for layer "${newName}". Only name was updated.`,
+            );
+          }
+        } else if ("fills" in layer) {
+          const potentialUrl = getImageUrl(value);
+
+          if (potentialUrl) {
+            try {
+              if (imageLoadErrors.has(potentialUrl)) {
+                throw imageLoadErrors.get(potentialUrl);
               }
-            } else if ("fills" in layer) {
-              // Try to extract an image URL (supports markdown links and plain URLs)
-              const imageUrlCandidate = extractImageUrl(String(value));
-              const potentialUrl = imageUrlCandidate ?? (String(value).trim().startsWith("http") ? String(value).trim() : null);
 
-              if (potentialUrl) {
-                try {
-                  // fetch, validate and create figma image (uses in-memory cache)
-                  const img = await fetchAndCreateImage(potentialUrl);
-                  const applied = applyImageToLayer(layer, img);
-                  if (applied) {
-                    imageLayersCount++;
-                  } else {
-                    otherLayersCount++;
-                    figma.notify(`Cannot apply image to layer "${layer.name}": unsupported layer type or fills.`, { timeout: 3000 });
-                  }
-                } catch (error) {
-                  console.error("Error loading image:", error);
-                  figma.notify(
-                    `Error loading image for layer "${layer.name}": ${error instanceof Error ? error.message : String(error)}`,
-                  );
-                  otherLayersCount++;
-                }
+              const img = await fetchAndCreateImage(potentialUrl);
+              const applied = applyImageToLayer(layer, img);
+              if (applied) {
+                imageLayersCount++;
               } else {
                 otherLayersCount++;
+                figma.notify(`Cannot apply image to layer "${layer.name}": unsupported layer type or fills.`, { timeout: 3000 });
               }
-            } else {
+            } catch (error) {
+              console.error("Error loading image:", error);
+              figma.notify(
+                `Error loading image for layer "${layer.name}": ${error instanceof Error ? error.message : String(error)}`,
+              );
               otherLayersCount++;
             }
+          } else {
+            otherLayersCount++;
           }
+        }
+
+        if ((index + 1) % progressInterval === 0 || index + 1 === totalUpdates) {
+          figma.ui.postMessage({
+            type: "sync-progress",
+            message: `Syncing ${index + 1} / ${totalUpdates} layers...`,
+          });
         }
       }
 
@@ -371,6 +411,7 @@ figma.ui.onmessage = async (msg: any) => {
         `Error updating layers: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+    figma.ui.postMessage({ type: "sync-finished" });
   } else if (msg.type === "sync-header") {
     syncSelectedLayersToHeader(msg.header);
   } else if (msg.type === "close") {
